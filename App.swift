@@ -143,9 +143,9 @@ final class Engine: ObservableObject {
             connected = true
             link = l
             if l != .usb {
-                // Separate detail setting per link: Bluetooth ~33 packets/s, 2.4 GHz dongle ~330 packets/s.
+                // A single colour across 80 keys takes six packets. Bluetooth defaults to extra colour detail.
                 wirelessPackets = UserDefaults.standard.object(forKey: "wirelessPackets.\(l.rawValue)") as? Double
-                    ?? (l == .dongle ? 6 : 2)
+                    ?? (l == .dongle ? 6 : 8)
             }
             if !quiet || onboardEffect == nil { refreshOnboard() }
             status = l == .usb
@@ -226,10 +226,11 @@ final class Engine: ObservableObject {
     }
 
     func runTest() {
-        guard !running, !testing else { return }
+        guard !running, !testing, !applyingOnboard else { return }
         if !connected { connect(); guard connected else { return } }
         testing = true
         status = "Testing: red → green → blue"
+        log("LED test: link=\(link?.rawValue ?? "unknown") packetLimit=\(kb.wirelessPackets)")
         sendQueue.async {
             var ok = true
             for c in [(255, 0, 0), (0, 255, 0), (0, 0, 255)] as [(UInt8, UInt8, UInt8)] {
@@ -238,6 +239,7 @@ final class Engine: ObservableObject {
                 while Date() < end && ok { ok = self.kb.send(f); usleep(20_000) }
             }
             self.kb.clear()
+            log("LED test: sent=\(ok)")
             DispatchQueue.main.async {
                 self.testing = false
                 if ok { self.status = "Test done" } else { self.connected = false; self.status = "Keyboard stopped responding" }
@@ -418,7 +420,7 @@ struct ContentView: View {
                 }
                 Spacer()
                 Button("Reconnect") { engine.connect() }
-                    .disabled(engine.running)
+                    .disabled(engine.running || engine.testing)
             }
 
             KeyboardPreview(colors: engine.keyColors)
@@ -467,11 +469,14 @@ struct ContentView: View {
                         HStack {
                             Text("Smooth").font(.caption).foregroundStyle(.secondary)
                             Slider(value: $engine.wirelessPackets, in: 1...(engine.link == .dongle ? 14 : 8), step: 1)
+                                .disabled(engine.testing)
                             Text("Detailed").font(.caption).foregroundStyle(.secondary)
-                            Text("~\(min(50, Int((engine.link == .dongle ? 333 : 33) / engine.wirelessPackets))) fps").monospacedDigit().frame(width: 52, alignment: .trailing)
+                            let count = Int(engine.wirelessPackets)
+                            Text(count == 1 ? "1 packet" : "\(count) packets")
+                                .monospacedDigit().frame(width: 76, alignment: .trailing)
                         }
                     }
-                    .help("Bluetooth carries one small packet every ~30 ms. Fewer packets per frame = smoother animation but fewer lit keys and colours. Use the USB cable for full 50 fps.")
+                    .help("Six packets cover all 80 keys in one colour. More packets allow more colours. Fewer packets make animations smoother.")
                 }
             }
             .formStyle(.columns)
@@ -486,7 +491,7 @@ struct ContentView: View {
                         }
                         .labelsHidden()
                         Button(engine.applyingOnboard ? "Applying…" : "Apply", action: engine.applyOnboard)
-                            .disabled(!engine.connected || engine.applyingOnboard)
+                            .disabled(!engine.connected || engine.applyingOnboard || engine.testing)
                     }
                     Text("Smooth on any connection and needs no app, but can't be mixed with the effects above: the keyboard shows it whenever app lighting is stopped. ⌨︎ = reacts to typing.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -497,7 +502,7 @@ struct ContentView: View {
 
             HStack {
                 Button("Test LEDs", action: engine.runTest)
-                    .disabled(engine.running || engine.testing)
+                    .disabled(engine.running || engine.testing || engine.applyingOnboard)
                 Spacer()
                 Text("Effects mix: tick any combination")
                     .font(.caption).foregroundStyle(.tertiary)
@@ -538,7 +543,7 @@ struct MenuBarMenu: View {
         Text(engine.connected ? "AULA F75 · \(engine.link?.rawValue ?? "")" : "AULA F75 · not connected")
         Divider()
         Button(engine.running ? "Stop lighting" : "Start lighting") { engine.toggle() }
-            .disabled(!engine.connected && !engine.running)
+            .disabled(engine.testing || (!engine.connected && !engine.running))
         Menu("Preset") {
             ForEach(presets) { p in
                 Button((engine.presetName == p.name ? "✓ " : "") + p.name) { engine.apply(p) }

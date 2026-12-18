@@ -322,6 +322,8 @@ final class F75 {
             p[4] = (sub << 4) | UInt8(chunk.count)
             for (j, b) in chunk.enumerated() { p[5 + j] = b }
             p[19] = UInt8(truncatingIfNeeded: p[0..<19].reduce(0) { $0 + Int($1) })
+            // Space the receiver's lighting chunks without delaying Bluetooth.
+            if link == .dongle && i > 0 { usleep(13_000) }
             let r = IOHIDDeviceSetReport(d, kIOHIDReportTypeOutput, 0x13, p, p.count)
             noteSend(r)
             if r != kIOReturnSuccess { return false }
@@ -337,12 +339,6 @@ final class F75 {
         set { lock.lock(); _wirelessPackets = max(1, min(14, newValue)); lock.unlock() }
     }
     private var _wirelessPackets = 2
-    /// Wireless key numbering vs. the KB.ini LED index (measured: the keyboard lights index+1).
-    var wirelessLedOffset: Int {
-        get { lock.lock(); defer { lock.unlock() }; return _wirelessLedOffset }
-        set { lock.lock(); _wirelessLedOffset = newValue; lock.unlock() }
-    }
-    private var _wirelessLedOffset = -1   // verified on the 2.4 GHz link: W A S D sent as index-1 light W A S D
 
     /// LED-indexed RGB -> groups of [R, G, B, count, led...] that fit the packet budget.
     /// Colours are simplified (3 hue levels per channel x 3 brightness levels) so keys share groups,
@@ -371,7 +367,8 @@ final class F75 {
             let cost = groups[l.color] == nil ? 5 : 1
             if size + cost > budget { continue }
             if groups[l.color] == nil { order.append(l.color); groups[l.color] = [] }
-            groups[l.color]!.append(UInt8(truncatingIfNeeded: Int(l.led) + _wirelessLedOffset))
+            // Use the original key matrix on both wireless links, including Esc at index 0.
+            groups[l.color]!.append(l.led)
             size += cost
         }
         var out: [UInt8] = []
